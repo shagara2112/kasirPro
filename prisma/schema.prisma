@@ -1,0 +1,569 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// MULTI-TENANT SaaS POS SYSTEM
+// ==========================================
+
+// Business/Tenant - Each subscriber gets a business
+model Business {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  logo        String?
+  address     String?
+  phone       String?
+  email       String?
+  taxId       String?  // NPWP
+  taxRate     Float    @default(11)  // Tax percentage (e.g. 11 for 11%)
+  footerText  String?  // Text on receipt footer
+
+  // Business type drives feature toggles (retail vs fnb)
+  businessType String  @default("retail") // retail, fnb, service
+
+  // Receipt / print settings (persisted)
+  receiptShowLogo    Boolean @default(true)
+  receiptShowAddress Boolean @default(true)
+  receiptShowNpwp    Boolean @default(false)
+  receiptPaperSize   String  @default("80mm") // 58mm, 80mm
+  receiptCopies      Int     @default(1)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Subscription
+  subscriptionPlan  String   @default("free") // free, starter, pro, enterprise
+  subscriptionStatus String  @default("active") // active, inactive, expired
+  subscriptionExpiry DateTime?
+  maxProducts       Int      @default(50)
+  maxEmployees      Int      @default(3)
+  maxOutlets        Int      @default(1)
+
+  // Superadmin users have no business (businessId is null)
+  // Relations
+  users       User[]
+  categories  Category[]
+  products    Product[]
+  customers   Customer[]
+  employees   Employee[]
+  transactions Transaction[]
+  expenses    Expense[]
+  stockAdjustments StockAdjustment[]
+  suppliers   Supplier[]
+  purchaseTransactions PurchaseTransaction[]
+  debtPayments DebtPayment[]
+  vouchers Voucher[]
+  transactionReturns TransactionReturn[]
+  auditLogs   AuditLog[]
+  shifts      Shift[]
+  tables      RestaurantTable[]
+  stockTransfers StockTransfer[]
+  notifications Notification[]
+  modifierGroups ProductModifierGroup[]
+
+  outlets     Outlet[]
+  payments    PaymentMethod[]
+}
+
+// Subscription Plan (managed by superadmin)
+model SubscriptionPlan {
+  id          String   @id @default(cuid())
+  name        String   @unique  // free, starter, pro, enterprise
+  displayName String              // Display name e.g. "Paket Pro"
+  price       Float   @default(0)  // Monthly price in IDR
+  maxProducts  Int     @default(50)
+  maxEmployees Int     @default(3)
+  maxOutlets   Int     @default(1)
+  features    String   @default("[]")  // JSON array of feature strings
+  isActive    Boolean  @default(true)
+  sortOrder   Int     @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// User (Owner/Admin/SuperAdmin)
+model User {
+  id         String    @id @default(cuid())
+  email      String    @unique
+  password   String
+  name       String
+  avatar     String?
+  role       String    @default("owner") // owner, admin, superadmin
+  provider   String    @default("credentials") // credentials, google
+  googleId   String?   @unique // Google sub id
+  businessId String?
+  business   Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+// Employee (Staff/Cashier)
+model Employee {
+  id         String   @id @default(cuid())
+  name       String
+  email      String?  @unique
+  phone      String?
+  pin        String   // PIN for POS login (4-6 digits)
+  role       String   @default("cashier") // cashier, manager, warehouse
+  isActive   Boolean  @default(true)
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Outlet / Branch
+model Outlet {
+  id         String   @id @default(cuid())
+  name       String
+  address    String?
+  phone      String?
+  isMain     Boolean  @default(false)
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  products    Product[]
+  transactions Transaction[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Product Category
+model Category {
+  id         String   @id @default(cuid())
+  name       String
+  description String?
+  color      String   @default("#6366f1")
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  products   Product[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Product
+model Product {
+  id          String   @id @default(cuid())
+  name        String
+  sku         String?
+  barcode     String?
+  description String?
+  buyPrice    Float    @default(0)   // Harga beli
+  sellPrice   Float    @default(0)   // Harga jual
+  stock       Float    @default(0)   // Current stock
+  minStock    Float    @default(5)   // Minimum stock alert
+  unit        String   @default("pcs")
+  image       String?
+  isActive    Boolean  @default(true)
+  isTrackStock Boolean @default(true)
+  expiryDate  DateTime? // Untuk tracking tanggal kadaluarsa (F&B/minuman)
+  categoryId  String?
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  outletId    String?
+  outlet      Outlet?   @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  businessId  String
+  business    Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  modifierGroups ProductModifierGroup[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Transaction items
+  transactionItems TransactionItem[]
+}
+
+// Customer
+model Customer {
+  id         String   @id @default(cuid())
+  name       String
+  phone      String?  @unique
+  email      String?
+  address    String?
+  points     Int      @default(0)    // Loyalty points
+  totalSpent Float    @default(0)    // Total spent
+  visitCount Int      @default(0)    // Total visits
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Payment Method
+model PaymentMethod {
+  id         String   @id @default(cuid())
+  name       String   // Cash, QRIS, Debit, GoPay, OVO, etc.
+  type       String   @default("cash") // cash, digital, edc
+  isActive   Boolean  @default(true)
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Transaction (Sales)
+model Transaction {
+  id          String    @id @default(cuid())
+  invoiceNo   String    @unique   // Auto-generated: INV-20260620-001
+  date        DateTime  @default(now())
+  subtotal    Float     @default(0)
+  discount    Float     @default(0)       // Calculated discount amount in Rupiah
+  discountType String   @default("flat") // flat, percentage, voucher
+  discountValue Float   @default(0)      // Raw value: rupiah amount, percentage number, or 0 for voucher
+  taxRate     Float     @default(11)      // Tax rate used for this transaction
+  tax         Float     @default(0)
+  total       Float     @default(0)
+  paidAmount  Float     @default(0)
+  changeAmount Float    @default(0)
+  profit      Float     @default(0)
+  paymentType String    @default("cash")
+  paymentMethodName String?
+  status      String    @default("completed") // completed, void, credit
+  isCredit    Boolean   @default(false) // true = piutang (receivable)
+  refundAmount Float    @default(0) // Total refunded (retur)
+  refundedAt  DateTime? // When last refunded
+  orderType   String    @default("sale") // sale, dine_in, takeaway, delivery (F&B)
+  tableId     String?
+  kotNumber   Int?      // Kitchen Order Ticket number
+  note        String?
+  customerId  String?
+  voucherId   String?
+  customer    Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  voucher     Voucher?  @relation(fields: [voucherId], references: [id], onDelete: SetNull)
+  employeeId  String?
+  outletId    String?
+  outlet      Outlet?   @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  businessId  String
+  business    Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  items       TransactionItem[]
+  debtPayments DebtPayment[]
+  returns     TransactionReturn[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// Transaction Item
+model TransactionItem {
+  id            String     @id @default(cuid())
+  productId     String
+  product       Product    @relation(fields: [productId], references: [id])
+  productName   String
+  productPrice  Float
+  quantity      Float
+  unit          String     @default("pcs")
+  subtotal      Float
+  buyPrice      Float      @default(0)
+  profit        Float      @default(0)
+  modifiers     String     @default("[]") // JSON array of selected modifiers {name, priceDelta}
+  transactionId String
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  businessId    String
+  returnItems   TransactionReturnItem[]
+  createdAt     DateTime   @default(now())
+}
+
+// Supplier
+model Supplier {
+  id         String   @id @default(cuid())
+  name       String
+  phone      String?
+  email      String?
+  address    String?
+  note       String?
+  isActive   Boolean  @default(true)
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  purchaseTransactions PurchaseTransaction[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Purchase Transaction (Pembelian dari Supplier)
+model PurchaseTransaction {
+  id          String    @id @default(cuid())
+  invoiceNo   String    @unique   // Auto-generated: PO-20260620-001
+  date        DateTime  @default(now())
+  subtotal    Float     @default(0)
+  discount    Float     @default(0)
+  tax         Float     @default(0)
+  total       Float     @default(0)
+  paidAmount  Float     @default(0)
+  paymentType String    @default("cash")
+  paymentMethodName String?
+  status      String    @default("received") // received, pending, cancelled
+  isCredit    Boolean   @default(false) // true = hutang (payable)
+  dueDate     DateTime?
+  note        String?
+  supplierId  String?
+  supplier    Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  businessId  String
+  business    Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  items       PurchaseTransactionItem[]
+  debtPayments DebtPayment[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// Purchase Transaction Item
+model PurchaseTransactionItem {
+  id                    String               @id @default(cuid())
+  productId             String
+  productName           String
+  quantity              Float
+  unit                  String               @default("pcs")
+  buyPrice              Float
+  subtotal              Float
+  purchaseTransactionId String
+  purchaseTransaction    PurchaseTransaction @relation(fields: [purchaseTransactionId], references: [id], onDelete: Cascade)
+  businessId            String
+  createdAt             DateTime             @default(now())
+}
+
+// Debt Payment (Pembayaran Hutang / Piutang)
+model DebtPayment {
+  id              String   @id @default(cuid())
+  type            String   // receivable (piutang dari customer), payable (hutang ke supplier)
+  amount          Float
+  paymentType     String   @default("cash")
+  paymentMethodName String?
+  note            String?
+  date            DateTime @default(now())
+  businessId      String
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  transactionId   String?  // For receivable payments (sales)
+  transaction      Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  purchaseTransactionId String? // For payable payments (purchases)
+  purchaseTransaction PurchaseTransaction? @relation(fields: [purchaseTransactionId], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+// Expense
+model Expense {
+  id         String   @id @default(cuid())
+  date       DateTime @default(now())
+  category   String   // rent, salary, utilities, supplies, etc.
+  amount     Float
+  note       String?
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Stock Adjustment
+model StockAdjustment {
+  id         String   @id @default(cuid())
+  date       DateTime @default(now())
+  type       String   // in, out, adjustment
+  note       String?
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  items      StockAdjustmentItem[]
+  createdAt  DateTime @default(now())
+}
+
+model StockAdjustmentItem {
+  id               String           @id @default(cuid())
+  productId        String
+  productName      String
+  quantity         Float
+  note             String?
+  adjustmentId     String
+  adjustment       StockAdjustment  @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  businessId       String
+  createdAt        DateTime         @default(now())
+}
+
+// Voucher / Kode Diskon
+model Voucher {
+  id           String    @id @default(cuid())
+  code         String    @unique             // e.g. DISKON10, HEMAT50K
+  name         String                        // e.g. "Diskon Akhir Tahun 10%"
+  type         String    @default("percentage") // percentage, flat
+  value        Float                         // percentage number (e.g. 10) or flat rupiah (e.g. 50000)
+  minPurchase  Float    @default(0)          // Minimum purchase to apply voucher
+  maxDiscount  Float?                       // Max discount cap for percentage type
+  usageLimit   Int      @default(0)          // 0 = unlimited
+  usedCount    Int      @default(0)
+  validFrom    DateTime?
+  validUntil   DateTime?
+  isActive     Boolean   @default(true)
+  businessId   String
+  business     Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// Transaction Return / Refund (Retur penjualan)
+model TransactionReturn {
+  id            String   @id @default(cuid())
+  returnNo      String   @unique   // Auto-generated: RET-20260620-001
+  date          DateTime @default(now())
+  transactionId String
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  refundAmount  Float    @default(0)   // Total money refunded
+  refundReason  String?
+  refundedBy    String?  // Name of user/employee processing the return
+  businessId    String
+  business      Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  items         TransactionReturnItem[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+// Transaction Return Item (per product returned)
+model TransactionReturnItem {
+  id                String   @id @default(cuid())
+  returnId          String
+  return            TransactionReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  transactionItemId String
+  transactionItem   TransactionItem @relation(fields: [transactionItemId], references: [id], onDelete: Cascade)
+  productId         String
+  productName       String
+  quantity          Float    // Quantity returned
+  unit              String   @default("pcs")
+  refundAmount      Float    // Money refunded for this item
+  businessId        String
+  createdAt         DateTime @default(now())
+}
+
+// ==========================================
+// AUDIT LOG (pelacakan perubahan)
+// ==========================================
+model AuditLog {
+  id          String   @id @default(cuid())
+  action      String   // create, update, delete, void, return, login, shift_open, shift_close, etc.
+  entity      String   // transaction, product, customer, expense, etc.
+  entityId    String?
+  description String
+  metadata    String   @default("{}") // JSON snapshot of changes
+  userId      String?
+  userName    String?
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+}
+
+// ==========================================
+// SHIFT & CASH DRAWER
+// ==========================================
+model Shift {
+  id           String    @id @default(cuid())
+  shiftNumber  Int       // Daily sequence
+  employeeId   String?
+  employeeName String
+  openedAt     DateTime  @default(now())
+  closedAt     DateTime?
+  openingCash  Float     @default(0)
+  cashSales    Float     @default(0) // Computed from cash transactions
+  nonCashSales Float     @default(0)
+  expectedCash Float     @default(0) // openingCash + cashSales
+  countedCash  Float     @default(0) // Actual counted at close
+  difference   Float     @default(0) // countedCash - expectedCash
+  refunds      Float     @default(0)
+  transactionCount Int   @default(0)
+  status       String    @default("open") // open, closed
+  note         String?
+  businessId   String
+  business     Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// ==========================================
+// F&B: RESTAURANT TABLE (Meja)
+// ==========================================
+model RestaurantTable {
+  id          String   @id @default(cuid())
+  name        String   // Meja 1, Meja VIP, etc.
+  capacity    Int      @default(4)
+  area        String?  // indoor, outdoor, vip
+  status      String   @default("available") // available, occupied, reserved
+  isActive    Boolean  @default(true)
+  outletId    String?
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ==========================================
+// F&B: PRODUCT MODIFIERS (topping, size, level pedas)
+// ==========================================
+model ProductModifierGroup {
+  id          String   @id @default(cuid())
+  name        String   // e.g. "Size", "Topping", "Level Pedas"
+  required    Boolean  @default(false)
+  multiple    Boolean  @default(false) // allow multiple selections
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  options     ProductModifierOption[]
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model ProductModifierOption {
+  id          String   @id @default(cuid())
+  groupId     String
+  group       ProductModifierGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  name        String   // e.g. "Large", "Extra Cheese", "Pedas Sekali"
+  priceDelta  Float    @default(0) // additional price
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+// ==========================================
+// STOCK TRANSFER (antar outlet)
+// ==========================================
+model StockTransfer {
+  id            String   @id @default(cuid())
+  transferNo    String   @unique // TRF-YYYYMMDD-NNN
+  date          DateTime @default(now())
+  fromOutletId  String?
+  toOutletId    String?
+  status        String   @default("completed") // completed, pending
+  note          String?
+  businessId    String
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  items         StockTransferItem[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model StockTransferItem {
+  id            String   @id @default(cuid())
+  transferId    String
+  transfer      StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  productId     String
+  productName   String
+  quantity      Float
+  unit          String   @default("pcs")
+  businessId    String
+  createdAt     DateTime @default(now())
+}
+
+// ==========================================
+// NOTIFICATIONS
+// ==========================================
+model Notification {
+  id          String   @id @default(cuid())
+  type        String   // low_stock, debt_due, voucher_expiring, shift_reminder, etc.
+  title       String
+  message     String
+  link        String?  // page route or entity id
+  severity    String   @default("info") // info, warning, critical
+  isRead      Boolean  @default(false)
+  userId      String?
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+}
